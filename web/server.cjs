@@ -197,6 +197,11 @@ function evaluateGuest(action, payload) {
     worker.proc.stdin.write(JSON.stringify({ action, payload }) + '\n');
   });
 }
+function validationMessage(message) {
+  return typeof message === 'string' && /^(Trùng môn ở dòng |Mỗi dòng chỉ nhập một mã môn)/.test(message)
+    ? message
+    : 'Vui lòng kiểm tra dữ liệu.';
+}
 function validGuest(action, payload) {
   if (action === 'CALC_GPA' || action === 'SIMULATE_TARGET') return valid(payload, action);
   return (
@@ -318,6 +323,7 @@ const server = http.createServer(async (req, res) => {
     inFlight++;
     try {
       const data = await evaluateGuest(a, p);
+      if (data?.validation) return send(400, validationMessage(data.validation));
       if (data == null) return send(400, 'Kiểm tra lại điểm và tín chỉ.');
       return send(200, 'OK', data);
     } catch {
@@ -373,7 +379,7 @@ const server = http.createServer(async (req, res) => {
       if (r.code === 401) return send(401, 'Mã sinh viên hoặc mật khẩu chưa đúng.');
       return send(
         r.code === 400 ? 400 : 502,
-        r.code === 400 ? 'Vui lòng kiểm tra dữ liệu.' : 'Máy chủ chưa xử lý được yêu cầu.',
+        r.code === 400 ? validationMessage(r.message) : 'Máy chủ chưa xử lý được yêu cầu.',
       );
     }
     if (a === 'LOGIN') {

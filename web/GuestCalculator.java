@@ -50,6 +50,8 @@ public final class GuestCalculator {
                     var j = JsonParser.parseString(line).getAsJsonObject();
                     var result = app.evaluate(j.get("action").getAsString(), j.getAsJsonObject("payload"));
                     out.println(app.gson.toJson(result));
+                } catch (IllegalArgumentException invalid) {
+                    out.println(app.gson.toJson(Map.of("validation", String.valueOf(invalid.getMessage()))));
                 } catch (RuntimeException invalid) {
                     out.println("null");
                 }

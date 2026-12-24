@@ -406,7 +406,7 @@ public class DatabaseManager {
                         }
                     }
 
-                    GpaResultDTO current = gpaService.calculateGpa(courses);
+                    GpaResultDTO current = gpaService.recalculateStored(courses);
                     semesters.add(new SemesterRecordDTO(
                         semId,
                         rsSem.getString("semester_name"),

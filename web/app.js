@@ -120,6 +120,7 @@ let draftTimer,
   dirty = false,
   pendingDraft;
 function changed() {
+  window.coursePicker?.duplicates();
   if (!user || guestMode()) return;
   dirty = true;
   $('sync').textContent = 'Đang lưu…';
@@ -571,16 +572,10 @@ function result(r) {
 }
 function validCourses() {
   window.coursePicker?.hide();
+  if (window.coursePicker?.duplicates(true)) return false;
   if (!$('courses').reportValidity()) return false;
   if (!gradedEntries().length) {
     tell('Hãy nhập điểm ít nhất một môn.', true);
-    return false;
-  }
-  const codes = entries()
-    .map((c) => c.courseCode)
-    .filter(Boolean);
-  if (new Set(codes).size !== codes.length) {
-    tell('Có mã môn trùng trong cùng học kỳ.', true);
     return false;
   }
   const empty = [...document.querySelectorAll('#rows input[name=courseName]')].find((f) => !f.value.trim());

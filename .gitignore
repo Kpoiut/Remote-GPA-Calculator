@@ -36,3 +36,5 @@ web/invite.txt
 web/origin.txt
 *.sqlite*
 *.db-journal
+__pycache__/
+*.pyc

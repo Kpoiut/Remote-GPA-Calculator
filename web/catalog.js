@@ -25,6 +25,131 @@ window.coursePicker = (() => {
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
+  // Browser preview of CourseIdentity. The Java service validates all submissions again.
+  const titles = new Map(),
+    known = new Set(),
+    aliases = new Map(),
+    titleCodes = new Map();
+  const fold = (s) =>
+    s
+      .normalize('NFKD')
+      .replace(/[\p{M}\p{Cf}]/gu, '')
+      .toUpperCase()
+      .replaceAll('Đ', 'D');
+  const identityKey = (s) => fold(s).replace(/[^\p{L}\p{N}+#]/gu, '') || fold(s).trim();
+  function buildIdentities(data) {
+    for (const [code, [name]] of Object.entries(data.courses)) {
+      const key = identityKey(name);
+      titles.set(code, key);
+      known.add(key);
+      if (!titleCodes.has(key)) titleCodes.set(key, []);
+      titleCodes.get(key).push(code);
+    }
+    for (const [name, code] of Object.entries(data.aliases)) aliases.set(identityKey(name), titles.get(code));
+  }
+  function oneEdit(a, b) {
+    if (a.length > b.length) return oneEdit(b, a);
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    return a.slice(i + (a.length === b.length ? 1 : 0)) === b.slice(i + 1);
+  }
+  function canonical(key) {
+    if (known.has(key)) return key;
+    if (aliases.has(key)) return aliases.get(key);
+    if (!/^[A-Z]{10,}$/.test(key)) return key;
+    let match;
+    for (const candidate of known) {
+      if (
+        Math.abs(key.length - candidate.length) > 1 ||
+        !oneEdit(key, candidate) ||
+        !/^[A-Z]+$/.test(candidate)
+      )
+        continue;
+      if (match) return key;
+      match = candidate;
+    }
+    return match || key;
+  }
+  function identity(c) {
+    let code = c.courseCode;
+    if (!code) {
+      for (const m of fold(c.courseName).matchAll(
+        /(?<![A-Z0-9])([A-Z]{2,8})[ ._-]*([0-9]{2,5}[A-Z]?)(?![A-Z0-9])/g,
+      )) {
+        const found = m[1] + m[2];
+        if (!titles.has(found)) continue;
+        if (code && found !== code) return { multiple: true };
+        code = found;
+      }
+    }
+    return { code, title: titles.get(code) ?? canonical(identityKey(c.courseName)) };
+  }
+  function existingCodes() {
+    const existing = new Set();
+    for (const course of entries()) {
+      const { code, title } = identity(course);
+      if (code) existing.add(code);
+      else for (const id of titleCodes.get(title) || []) existing.add(id);
+    }
+    return existing;
+  }
+  function duplicates(jump = false) {
+    const rows = [...$('rows').children],
+      courses = entries();
+    const named = new Map(),
+      manual = new Map(),
+      codes = new Map(),
+      problems = new Map();
+    courses.forEach((course, i) => {
+      if (!course.courseName) return;
+      const { code, title, multiple } = identity(course);
+      if (multiple) {
+        problems.set(i, 'Mỗi dòng chỉ nhập một mã môn.');
+        return;
+      }
+      const prior = (code ? codes.get(code) : named.get(title)) ?? manual.get(title);
+      if (prior !== undefined) {
+        problems.set(i, 'Trùng môn với dòng ' + (prior + 1) + '. Sửa tên, chọn mã khác hoặc xóa dòng này.');
+      }
+      if (!named.has(title)) named.set(title, i);
+      if (code) codes.set(code, i);
+      else manual.set(title, i);
+    });
+    rows.forEach((row, i) => {
+      const input = row.querySelector('[name=courseName]');
+      let warning = row.querySelector('.duplicate-warning');
+      if (!problems.has(i)) {
+        if (warning) {
+          warning.remove();
+          row.classList.remove('duplicate');
+          input.removeAttribute('aria-invalid');
+          input.removeAttribute('aria-describedby');
+        }
+        return;
+      }
+      if (!warning) {
+        warning = el('div', null, 'duplicate-warning');
+        warning.setAttribute('role', 'status');
+        row.append(warning);
+        row.classList.add('duplicate');
+      }
+      warning.id = 'duplicate-' + i;
+      if (warning.textContent !== problems.get(i)) warning.textContent = problems.get(i);
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', warning.id);
+    });
+    if (jump && problems.size) {
+      const i = problems.keys().next().value,
+        row = rows[i];
+      row.scrollIntoView({ block: 'center' });
+      (row.querySelector('.course-title') || row.querySelector('[name=courseName]')).focus({
+        preventScroll: true,
+      });
+      tell('Dòng ' + (i + 1) + ' · ' + problems.get(i), true);
+    }
+    return problems.size > 0;
+  }
+
   const locale = new Intl.Collator('vi');
   function load() {
     if (!promise)
@@ -35,6 +160,7 @@ window.coursePicker = (() => {
         })
         .then((data) => {
           db = data;
+          buildIdentities(data);
           all = Object.entries(data.courses).map(([code, [name, credits, excluded]]) => ({
             code,
             name,
@@ -55,6 +181,9 @@ window.coursePicker = (() => {
     return promise;
   }
   function match(items, query) {
+    const resolved = identity({ courseName: query });
+    const preferred = resolved.code ? [resolved.code] : titleCodes.get(resolved.title);
+    if (preferred && preferred.length) return items.filter((c) => preferred.includes(c.code));
     const q = norm(query);
     if (!q) return items;
     const words = q.split(' ');
@@ -284,7 +413,7 @@ window.coursePicker = (() => {
       ' môn' +
       (skipped ? ' · ' + skipped + ' mã ngoài bộ lọc' : '');
     if (codes?.length > 1) {
-      const existing = new Set(entries().map((c) => c.courseCode));
+      const existing = existingCodes();
       for (const c of filtered)
         if (!existing.has(c.code) && !selected.has(c.code)) {
           selected.add(c.code);
@@ -303,7 +432,7 @@ window.coursePicker = (() => {
   function render() {
     const box = $('pickList');
     box.replaceChildren();
-    const existing = new Set(entries().map((c) => c.courseCode));
+    const existing = existingCodes();
     if (!filtered.length)
       box.append(el('p', 'Không tìm thấy môn. Thử đổi khóa, ngành hoặc nhập tay.', 'none'));
     for (const c of filtered.slice(0, limit)) {
@@ -576,6 +705,7 @@ window.coursePicker = (() => {
     }
     if (user !== info) return;
     programs();
+    duplicates();
     if (guestMode() || !info.draft?.length) return;
     let plan;
     try {
@@ -626,5 +756,5 @@ window.coursePicker = (() => {
     if (activePlan) modified = true;
   });
 
-  return { load, restore, bind, hide, reset, start };
+  return { load, restore, bind, hide, reset, start, duplicates };
 })();

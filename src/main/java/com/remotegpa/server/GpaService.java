@@ -8,8 +8,6 @@ import com.remotegpa.common.TranscriptDTO;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +68,13 @@ public class GpaService {
      *   but NOT added to earnedCredits (accumulated credits).
      */
     public GpaResultDTO calculateGpa(List<CourseDTO> inputCourses) {
+        GpaResultDTO result = recalculateStored(inputCourses);
+        CourseIdentity.checkSemester(result.getCourses());
+        return result;
+    }
+
+    // Historical rows can predate duplicate validation. Never make the transcript unreadable.
+    GpaResultDTO recalculateStored(List<CourseDTO> inputCourses) {
         if (inputCourses == null || inputCourses.isEmpty()) {
             throw new IllegalArgumentException("Danh sach mon hoc khong duoc rong.");
         }
@@ -135,19 +140,16 @@ public class GpaService {
         int totalCountedCredits = 0;
         int totalEarnedCredits = 0;
 
-        Map<String, CourseDTO> best = new LinkedHashMap<>();
+        List<CourseDTO> passed = new ArrayList<>();
         if (semesters != null) {
             for (SemesterRecordDTO sem : semesters) {
                 for (CourseDTO c : sem.getCourses()) {
                     if (c.isExcluded() || c.getScore10() < 4) continue;
-                    String key = c.getCourseCode() == null
-                            ? "name:" + c.getCourseName().trim().toLowerCase(Locale.ROOT)
-                            : "code:" + c.getCourseCode();
-                    best.merge(key, c, (a,b) -> a.getScore10() >= b.getScore10() ? a : b);
+                    passed.add(c);
                 }
             }
         }
-        for (CourseDTO c : best.values()) {
+        for (CourseDTO c : CourseIdentity.bestAttempts(passed)) {
             totalWeighted10 += c.getScore10() * c.getCredits();
             totalWeighted4 += c.getScore4() * c.getCredits();
             totalCountedCredits += c.getCredits();
