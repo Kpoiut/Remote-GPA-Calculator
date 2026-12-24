@@ -1,239 +1,135 @@
-# Remote GPA Calculator — Dịch vụ Tính Điểm Trung Bình Học Tập Từ Xa (TCP Socket Đa Luồng)
+# Remote GPA Calculator
 
-Đồ án môn học **Lập Trình Mạng Máy Tính** xây dựng hệ thống Client–Server sử dụng **TCP Socket thuần (`ServerSocket` / `Socket`)**, xử lý đa luồng bằng `ExecutorService` (`FixedThreadPool`), giao tiếp bằng giao thức tầng ứng dụng **NDJSON (Newline-Delimited JSON)** với thư viện `Gson`, lưu trữ bằng **SQLite**, và giao diện người dùng **Java Swing (`SwingWorker`)**.
+Ứng dụng tính GPA học kỳ, theo dõi CPA, mô phỏng điểm mục tiêu và xuất bảng điểm CSV. Có hai giao diện dùng chung quy tắc tính điểm Java, gồm **Swing qua TCP** và **web trên máy tính hoặc điện thoại**.
 
----
+Phát triển từ [danhnee/Remote-GPA-Calculator](https://github.com/danhnee/Remote-GPA-Calculator). Bản này bổ sung danh mục HUTECH, lộ trình gợi ý, kiểm tra trùng môn, phiên đăng nhập có thời hạn và lưu nháp trên web.
 
-## 1. Công nghệ & Kiến trúc
+## Chạy trên máy cá nhân
 
-- **Ngôn ngữ & Build:** Java 17+, Apache Maven
-- **Giao thức mạng:** TCP Socket thuần (KHÔNG dùng HTTP/REST/Spring Boot), cổng mặc định `8888`, timeout `30000ms`
-- **Đa luồng Server:** `ExecutorService` (`FixedThreadPool`), quản lý phiên bằng `ConcurrentHashMap<String, String>`
-- **Định dạng gói tin:** NDJSON (mỗi gói tin là 1 dòng JSON kết thúc bởi `\n`, mã hóa UTF-8) dùng `Gson`
-- **Cơ sở dữ liệu:** SQLite (`sqlite-jdbc`, bật chế độ `WAL` & `PRAGMA foreign_keys = ON`, tự khởi tạo file `gpa_system.db` và dữ liệu mẫu khi chạy lần đầu; tầng DAO `DatabaseManager` tách biệt sẵn sàng chuyển đổi sang MySQL)
-- **Giao diện Client:** Java Swing hiện đại, mọi thao tác mạng chạy trên `SwingWorker` để không đơ giao diện; **100% logic tính toán GPA/CPA nằm ở Server**
+Cần JDK 17 trở lên, Maven 3.9 và Node.js 22 nếu dùng web. Chạy các lệnh tại thư mục gốc của dự án. Đặt `JAVA_HOME` trỏ tới JDK. Web dùng thư viện tích hợp của Node.js nên có thể bỏ qua bước cài gói npm.
 
----
+**1. Biên dịch, kiểm thử và chuẩn bị các thư viện chạy**
 
-## 2. Cấu trúc Thư mục
-
-```text
-remote-gpa-calculator/
-├── pom.xml
-├── README.md
-└── src/
-    ├── main/java/com/remotegpa/
-    │   ├── common/
-    │   │   ├── ProtocolConstants.java      # Hằng số cổng, timeout, 7 lệnh giao thức, mã trạng thái
-    │   │   ├── Request.java                # Gói tin yêu cầu {action, token, payload}
-    │   │   ├── Response.java               # Gói tin phản hồi {status, code, message, data}
-    │   │   ├── CourseDTO.java              # Thông tin môn học (tín chỉ, điểm 10, excluded, điểm 4, chữ)
-    │   │   ├── GpaResultDTO.java           # Kết quả tính GPA học kỳ
-    │   │   ├── SemesterRecordDTO.java      # Bản ghi 1 học kỳ đã lưu
-    │   │   ├── TranscriptDTO.java          # Bảng điểm toàn khóa + CPA tích lũy
-    │   │   └── SimulationResultDTO.java    # Kết quả mô phỏng điểm mục tiêu
-    │   ├── server/
-    │   │   ├── GpaServer.java              # ServerSocket cổng 8888, FixedThreadPool, graceful shutdown
-    │   │   ├── ClientHandler.java          # Xử lý từng kết nối Client (NDJSON, bắt ngoại lệ mạng & JSON)
-    │   │   ├── GpaService.java             # Nghiệp vụ tính GPA/CPA, mô phỏng mục tiêu, sinh CSV
-    │   │   ├── DatabaseManager.java        # Tầng DAO SQLite (tạo bảng, SHA-256 + salt, seed mẫu, CRUD)
-    │   │   └── ServerLogger.java           # Ghi log thời gian thực an toàn đa luồng (console + server.log)
-    │   └── client/
-    │       ├── NetworkClient.java          # Quản lý TCP Socket, timeout, gửi/nhận NDJSON
-    │       ├── LoginFrame.java             # Giao diện Đăng nhập / Đăng ký (Swing + SwingWorker)
-    │       └── MainDashboardFrame.java     # Bảng điều khiển 3 tab: Tính/Lưu GPA, Bảng điểm & CSV, Mô phỏng
-    └── test/java/com/remotegpa/
-        └── ConcurrencyIntegrationTest.java # Kiểm thử 5 Client song song + JSON lỗi + ngắt kết nối đột ngột
+```sh
+mvn clean verify org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=runtime"
 ```
 
----
+**2. Mở Server trong cửa sổ dòng lệnh thứ nhất**
 
-## 3. Hướng dẫn Cài đặt & Chạy Hệ thống
-
-### Yêu cầu môi trường
-- **JDK 17+** (`java -version` và `javac -version`)
-- **Apache Maven 3.8+** (`mvn -version`)
-
-Trên Ubuntu/Debian, cài đặt nhanh bằng lệnh:
-```bash
-sudo apt update && sudo apt install -y openjdk-17-jdk maven
+```powershell
+java "-Dfile.encoding=UTF-8" -cp "target/classes;target/dependency/*" com.remotegpa.server.GpaServer
 ```
 
-### Bước 1: Di chuyển vào thư mục dự án & Biên dịch
-> **Lưu ý quan trọng:** Phải chạy lệnh `mvn` bên trong thư mục chứa file `pom.xml`.
+Server lắng nghe TCP cổng `8888` và tạo `gpa_system.db` ở thư mục chạy. Có thể truyền thêm hai đối số, lần lượt là cổng và đường dẫn tệp SQLite. Khi dùng macOS hoặc Linux, thay dấu `;` trong classpath bằng `:`.
 
-```bash
-cd "/home/danh/Documents/Lap Trinh Mang May Tinh/remote-gpa-calculator"
-mvn clean compile
+**3. Mở giao diện trong cửa sổ thứ hai**
+
+- Swing trên Windows
+
+```powershell
+java "-Dfile.encoding=UTF-8" -cp "target/classes;target/dependency/*" com.remotegpa.client.LoginFrame
 ```
 
-### Bước 2: Chạy bộ Kiểm thử tự động (5 Client song song + Kiểm thử lỗi)
-```bash
-mvn test
+- Trình duyệt
+
+```sh
+node web/server.cjs
 ```
 
-### Bước 3: Khởi chạy Server và nhiều Client cùng lúc
+Mở toàn bộ liên kết `Local invitation` mà Node.js in ra, gồm phần sau dấu `#`. Đăng ký tài khoản để lưu dữ liệu hoặc dùng chế độ khách để thử nhanh. Chế độ khách giữ bảng tạm trong tab hiện tại. Tải lại hoặc thoát sẽ xóa dữ liệu tạm.
 
-1. **Terminal 1 — Khởi chạy TCP Server (cổng `8888`):**
-   ```bash
-   cd "/home/danh/Documents/Lap Trinh Mang May Tinh/remote-gpa-calculator"
-   mvn exec:java -Dexec.mainClass="com.remotegpa.server.GpaServer"
-   ```
-   Khi chạy lần đầu, Server tự tạo `gpa_system.db` và tài khoản mẫu:
-   - **MSSV:** `2180600001`
-   - **Mật khẩu:** `123456`
-   - **Dữ liệu sẵn có:** 2 học kỳ mẫu (`HK1 2024-2025` và `HK2 2024-2025`) để đăng nhập xem bảng điểm và CPA ngay lập tức.
+Nếu đã thay đổi `web/catalog.json`, hãy biên dịch lại Java và khởi động lại cả Server lẫn dịch vụ web để hai bên dùng cùng phiên bản danh mục.
 
-2. **Terminal 2, 3, 4... — Mở đồng thời nhiều Client Java Swing:**
-   ```bash
-   cd "/home/danh/Documents/Lap Trinh Mang May Tinh/remote-gpa-calculator"
-   mvn exec:java -Dexec.mainClass="com.remotegpa.client.LoginFrame"
-   ```
-   Bạn có thể mở nhiều cửa sổ `LoginFrame` trên các Terminal khác nhau cùng kết nối tới `127.0.0.1:8888` (hoặc IP LAN của máy chạy Server) để kiểm chứng khả năng phục vụ đồng thời đa luồng.
+## Nhập môn và tránh trùng
 
----
+Chọn khóa, ngành, học kỳ để điền danh sách gợi ý hoặc nhập từng dòng tùy ý. Từ **Thêm từ danh mục**, có thể dán nhiều mã cùng lúc. Khi nhập tay, bạn có thể đặt mã trong tên như `[MAT101] Toán của mình` để nhận diện chính xác.
 
-## 4. Đặc tả Giao thức Tầng Ứng dụng (NDJSON over TCP)
+| Dòng thứ nhất | Dòng thứ hai | Kết quả trong cùng kỳ |
+|---|---|---|
+| `MAT101` | `ĐSTT` hoặc `DAI SO TUYEN TINH` | Báo trùng |
+| `MAT-101` | `[MAT101] Nhóm 03` | Báo trùng |
+| `COS135` | `CSDL` | Báo trùng theo quy ước viết tắt |
+| `Đồ án thử` | `do-an THU!!!` | Báo trùng dù ngoài danh mục |
+| `MAT101` | `JMAT101` | Giữ riêng vì có hai mã rõ ràng |
+| `Anh ngữ 1` | `Anh ngữ 2` | Giữ riêng |
 
-Mọi thông điệp truyền trên TCP là **1 chuỗi JSON trên 1 dòng duy nhất kết thúc bằng `\n`** (UTF-8):
+- Web đánh dấu dòng cần sửa. Cả Server TCP và bộ tính khách đều kiểm tra trước khi trả kết quả. Lệnh lưu có môn trùng bị từ chối trước khi ghi học kỳ. Bản nháp vẫn giữ các dòng để người dùng sửa.
+- Hệ thống chuẩn hóa Unicode, hoa thường, dấu tiếng Việt, khoảng trắng và dấu phân cách. Giữ số thứ tự, dấu `+` và `#` để phân biệt tên như C++ và C#.
+- Mã được chọn rõ ràng có ưu tiên cao nhất. Tên nhập tay so với tên trong danh mục và các cách viết tắt ở mục `aliases`. Đây là quy ước của ứng dụng. Nếu hai học phần cùng tên nhưng khác chương trình, hãy nhập mã riêng cho cả hai.
+- Tên chỉ gồm chữ cái sau chuẩn hóa, dài từ 10 ký tự, có thể khớp khi sai một chữ nếu chỉ có một tên phù hợp. Hệ thống không đoán mã gần giống. Hai biệt danh tùy ý không có chữ hoặc mã chung có thể không được nhận ra. Dùng mã học phần khi cần chắc chắn.
+- Học lại ở kỳ khác vẫn được lưu. CPA tính lần đạt cao nhất của cùng môn. Tên thiếu mã chỉ được ghép với mã đã xuất hiện nếu có đúng một mã tương ứng. Bảng điểm cũ vẫn đọc được và không bị xóa tự động.
 
-- **Yêu cầu (Client $\rightarrow$ Server):**
-  ```json
-  {"action": "COMMAND_NAME", "token": "session_token", "payload": {...}}
-  ```
-- **Phản hồi (Server $\rightarrow$ Client):**
-  ```json
-  {"status": "SUCCESS", "code": 200, "message": "...", "data": {...}}
-  ```
+[Danh mục dùng chung](web/catalog.json) gồm 3.227 mã và 179 chương trình khóa 2025–2026. Có 1.322 học kỳ **gợi ý** dựa trên danh mục môn và tín chỉ. Sinh viên cần đối chiếu danh sách với đăng ký thực tế, đặc biệt với môn tự chọn. Nút **Chương trình gốc** trên web mở tài liệu theo ngành, ví dụ [Công nghệ thông tin chính quy 2025](https://www.hutech.edu.vn/download/daotao/72323).
 
-### Bảng đặc tả 7 lệnh giao thức
+## Quy tắc điểm của ứng dụng
 
-| STT | Action | Yêu cầu Token | Payload từ Client | Data trả về từ Server | Mã trạng thái |
-| :-: | :--- | :-: | :--- | :--- | :--- |
-| 1 | `REGISTER` | Không | `studentId`, `fullName`, `password` | `studentId`, `fullName` | `201`, `400`, `409` |
-| 2 | `LOGIN` | Không | `studentId`, `password` | `sessionToken`, `studentId`, `fullName` | `200`, `400`, `401` |
-| 3 | `CALC_GPA` | Có | `courses[]` (`courseName`, `credits`, `score10`, `excluded`) | `gpa10`, `gpa4`, `countedCredits`, `earnedCredits`, `totalCredits`, `classification`, `courses[]` | `200`, `400`, `401` |
-| 4 | `SAVE_RECORD` | Có | `semesterName`, `courses[]` | `SemesterRecordDTO` (Server tự tính lại GPA trước khi lưu vào SQLite) | `200`, `400`, `401` |
-| 5 | `GET_TRANSCRIPT` | Có | `{}` | `TranscriptDTO` (toàn bộ học kỳ, `cpa10`, `cpa4`, `totalCountedCredits`, `totalEarnedCredits`, `classification`) | `200`, `401` |
-| 6 | `SIMULATE_TARGET` | Có | `currentCpa`, `earnedCredits`, `remainingCredits`, `targetCpa` | `requiredGpa4`, `maxPossibleCpa`, `achievable`, `suggestedGrade`, `warning` | `200`, `400`, `401` |
-| 7 | `EXPORT_CSV` | Có | `{}` | `fileName`, `csvContent` | `200`, `401` |
+Điểm môn từ 0 đến 10 được làm tròn đến một chữ số thập phân theo `HALF_UP` trước khi quy đổi.
 
-### Quy tắc nghiệp vụ quy đổi điểm (Thực thi hoàn toàn trên Server)
-- **Thang 10 $\rightarrow$ Thang 4:** `8.5–10.0` $\rightarrow$ `A (4.0)` | `7.0–8.4` $\rightarrow$ `B (3.0)` | `5.5–6.9` $\rightarrow$ `C (2.0)` | `4.0–5.4` $\rightarrow$ `D (1.0)` | `< 4.0` $\rightarrow$ `F (0.0)` (tính vào mẫu số GPA nhưng **không** cộng vào tín chỉ tích lũy).
-- **Môn loại trừ (`excluded = true`):** GDTC, GDQP, Kỹ năng mềm bị loại hoàn toàn khỏi công thức GPA/CPA.
-- **Xếp loại theo hệ 4:** `3.60–4.00` Xuất sắc | `3.20–3.59` Giỏi | `2.50–3.19` Khá | `2.00–2.49` Trung bình | `< 2.00` Yếu.
+| Hệ 10 | Chữ | Hệ 4 |
+|---|---|---|
+| 8,5–10 | A | 4,0 |
+| 7,8–8,4 | B+ | 3,5 |
+| 7,0–7,7 | B | 3,0 |
+| 6,3–6,9 | C+ | 2,5 |
+| 5,5–6,2 | C | 2,0 |
+| 4,8–5,4 | D+ | 1,5 |
+| 4,0–4,7 | D | 1,0 |
+| 3,0–3,9 | F+ | 0,5 |
+| 0–2,9 | F | 0,0 |
 
----
+GPA bằng tổng điểm hệ 4 từng môn nhân số tín chỉ tương ứng, chia tổng số tín chỉ tính GPA. F và F+ được tính vào GPA học kỳ. CPA chỉ lấy môn đạt. Các môn đánh dấu loại trừ không tham gia hai phép tính.
 
-## 5. Các Sơ đồ Thiết kế (Mermaid)
+Ví dụ, hai môn 3 tín chỉ được 8,3 và 7,7 quy đổi thành 3,5 và 3,0. Kết quả `3.25` trên Swing được hiển thị là `3.3` trên web. Xếp loại sử dụng kết quả từ Java. Tham khảo [quy chế đào tạo](https://www.hutech.edu.vn/download/daotao/65017#page=12) và [văn bản điều chỉnh](https://www.hutech.edu.vn/download/daotao/70977).
 
-### 5.1. Sơ đồ Kiến trúc Hệ thống (System Architecture)
+## Kiến trúc và demo mạng
 
 ```mermaid
 flowchart LR
-    subgraph Clients["Tầng Client (Java Swing + SwingWorker)"]
-        C1["Client 1: LoginFrame / MainDashboardFrame"]
-        C2["Client 2: LoginFrame / MainDashboardFrame"]
-        CN["Client N: NetworkClient"]
-    end
-
-    subgraph Server["TCP Server (GpaServer - Port 8888)"]
-        SS["ServerSocket (accept loop)"]
-        POOL["ExecutorService (FixedThreadPool)"]
-        H1["ClientHandler Thread 1"]
-        H2["ClientHandler Thread 2"]
-        SESS["ConcurrentHashMap (Session Tokens)"]
-        SVC["GpaService (GPA / CPA / Simulation / CSV)"]
-        DAO["DatabaseManager (DAO Layer)"]
-        LOG["ServerLogger (Console + server.log)"]
-    end
-
-    DB[("SQLite Database: gpa_system.db")]
-
-    C1 <-->|"TCP Socket (NDJSON)"| SS
-    C2 <-->|"TCP Socket (NDJSON)"| SS
-    CN <-->|"TCP Socket (NDJSON)"| SS
-
-    SS --> POOL
-    POOL --> H1
-    POOL --> H2
-    H1 --> SESS
-    H2 --> SESS
-    H1 --> SVC
-    H2 --> SVC
-    H1 --> DAO
-    H2 --> DAO
-    H1 --> LOG
-    H2 --> LOG
-    DAO <-->|"JDBC (WAL Mode)"| DB
+  Swing[Java Swing] <-->|TCP 8888 / NDJSON| Server[Java Server]
+  Internet[Client Internet] <-->|TLS hai chiều| Gateway[Gateway]
+  Gateway <-->|TCP nội bộ| Server
+  Browser[Trình duyệt] <-->|HTTP cục bộ hoặc HTTPS qua proxy| Web[Node.js]
+  Web <-->|Tài khoản / TCP| Server
+  Web <-->|Khách| Guest[GuestCalculator]
+  Server --> Service[GpaService và CourseIdentity]
+  Guest --> Service
+  Server <--> DB[(SQLite)]
 ```
 
-### 5.2. Sơ đồ Tuần tự luồng `CALC_GPA` (Sequence Diagram)
+**Demo hai máy vật lý**. Máy A chạy Server. Máy B chạy Swing, nhập IPv4 LAN của máy A và cổng `8888`. Từ máy B, kiểm tra với `Test-NetConnection <IP-máy-A> -Port 8888` trong PowerShell. Đối chiếu lệnh và IP nguồn trong `server.log` của máy A. Các kiểm thử dùng localhost không thay thế bước này.
 
-```mermaid
-sequenceDiagram
-    actor User as Sinh viên
-    participant UI as MainDashboardFrame (EDT)
-    participant Worker as SwingWorker (Background)
-    participant Net as NetworkClient (TCP Socket)
-    participant Handler as ClientHandler (Server Thread)
-    participant Session as ConcurrentHashMap
-    participant Service as GpaService
+TCP dùng UTF-8, mỗi thông điệp JSON kết thúc bằng ký tự xuống dòng. Server dùng nhóm 16 luồng mặc định. Thời gian chờ đọc socket là 30 giây. Swing có thể thử lại một lần cho tác vụ đọc hoặc tính toán. Nếu không nhận được xác nhận lưu, hãy xem lại bảng điểm trước khi lưu lần nữa.
 
-    User->>UI: Nhập danh sách môn học & bấm "Tính GPA"
-    UI->>Worker: Khởi chạy SwingWorker (không đơ UI)
-    Worker->>Net: calcGpa(courses)
-    Net->>Handler: Gửi 1 dòng NDJSON: {"action":"CALC_GPA","token":"...","payload":{"courses":[...]}}\n
-    Handler->>Handler: Parse JSON bằng Gson (bắt JsonSyntaxException)
-    Handler->>Session: Kiểm tra token hợp lệ
-    alt Token không hợp lệ
-        Handler-->>Net: {"status":"ERROR","code":401,"message":"Phiên đăng nhập không hợp lệ"}\n
-    else Token hợp lệ
-        Handler->>Service: calculateGpa(courses)
-        Service->>Service: Loại môn excluded, quy đổi thang 4, tính GPA & xếp loại
-        Service-->>Handler: GpaResultDTO
-        Handler-->>Net: {"status":"SUCCESS","code":200,"data":{gpa10,gpa4,countedCredits,earnedCredits,classification}}\n
-    end
-    Net-->>Worker: Response (GpaResultDTO)
-    Worker-->>UI: done() cập nhật thẻ kết quả & cột điểm chữ trên EDT
-    UI-->>User: Hiển thị GPA hệ 10, hệ 4 và xếp loại
+| Nhóm | Lệnh |
+|---|---|
+| Tài khoản | `REGISTER`, `LOGIN`, `LOGOUT` |
+| Phiên và nháp | `RESUME`, `DRAFT` |
+| Điểm | `CALC_GPA`, `SAVE_RECORD`, `GET_TRANSCRIPT` |
+| Kế hoạch và báo cáo | `SIMULATE_TARGET`, `EXPORT_CSV` |
+
+`courses[]` gồm `courseName`, `courseCode` tùy chọn, `credits`, `score10` và `excluded`. Lỗi đầu vào, gồm trùng môn, trả mã ứng dụng `400`. Phiên không hợp lệ trả `401`. Server lưu mã băm của token, thời hạn 24 giờ hoặc 7 ngày nếu bật ghi nhớ. Web lưu bản nháp theo tài khoản.
+
+### Cấu hình triển khai tùy chọn
+
+Dịch vụ web chỉ lắng nghe `127.0.0.1:18443`. Muốn giữ liên kết mời sau khi khởi động lại, cấu hình `GPA_INVITE` hoặc `web/invite.txt` với 40 ký tự hex thường ngẫu nhiên. Nếu dùng reverse proxy HTTPS, đặt `GPA_ORIGIN` hoặc `web/origin.txt` bằng địa chỉ HTTPS bên ngoài gồm cổng nếu có, không kèm đường dẫn hay dấu gạch chéo cuối. Liên kết có dạng `<origin>/#<invite>`.
+
+Cổng TCP LAN chưa mã hóa. Không chuyển tiếp trực tiếp cổng 8888 ra Internet. Mã nguồn [Gateway](gateway/GpaGateway.java) lắng nghe trên loopback cổng 18888, yêu cầu TLS 1.3 và chứng chỉ hai chiều. Triển khai cần cấp khóa, chứng chỉ và keystore/truststore riêng. Swing bật TLS bằng thuộc tính JVM `-Dgpa.tls=true`. Kho không chứa thông tin mời, chứng chỉ cá nhân hay cấu hình dịch vụ công khai.
+
+Đây là đồ án có tài khoản mẫu được tạo sẵn. Dùng dữ liệu thử khi demo. Trước khi vận hành cho người dùng thật cần rà soát tài khoản mẫu, bảo vệ mật khẩu và phân quyền truy cập.
+
+## Kiểm thử
+
+`mvn test` chạy JUnit cho quy đổi điểm, học lại, trùng môn, 1.322 học kỳ gợi ý, đăng nhập sau khởi động lại, kết nối lại và xử lý đồng thời. Dữ liệu kiểm thử được tách khỏi tệp SQLite đang dùng.
+
+Kiểm thử giao diện tùy chọn khi web cục bộ đang chạy, dùng Python 3 và Playwright. Trên PowerShell, dán liên kết cục bộ lúc được hỏi.
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+$env:GPA_TEST_URL = Read-Host "Local invitation"
+python web/tests/duplicates.py
 ```
 
-### 5.3. Sơ đồ Thực thể Kết hợp Cơ sở dữ liệu (ERD)
+Kiểm thử web chạy ở chiều rộng 390 và 1440 px, gồm nhập tự do, dán mã, sửa dòng trùng và gửi yêu cầu trực tiếp tới bộ tính khách.
 
-```mermaid
-erDiagram
-    STUDENTS {
-        TEXT student_id PK "Mã số sinh viên"
-        TEXT full_name "Họ và tên"
-        TEXT password_hash "SHA-256(salt + password)"
-        TEXT salt "Muối ngẫu nhiên 16 byte"
-        TEXT created_at "Thời điểm tạo"
-    }
-
-    SEMESTERS {
-        INTEGER id PK "ID học kỳ tự tăng"
-        TEXT student_id FK "Khóa ngoại tới STUDENTS"
-        TEXT semester_name "Tên học kỳ"
-        REAL gpa10 "GPA thang 10"
-        REAL gpa4 "GPA thang 4"
-        INTEGER counted_credits "Tín chỉ tính mẫu số GPA"
-        INTEGER earned_credits "Tín chỉ tích lũy đạt"
-        TEXT classification "Xếp loại học lực"
-        TEXT created_at "Thời điểm lưu"
-    }
-
-    COURSES {
-        INTEGER id PK "ID môn học tự tăng"
-        INTEGER semester_id FK "Khóa ngoại tới SEMESTERS"
-        TEXT course_name "Tên môn học"
-        INTEGER credits "Số tín chỉ"
-        REAL score10 "Điểm hệ 10"
-        REAL score4 "Điểm hệ 4"
-        TEXT letter_grade "Điểm chữ (A/B/C/D/F)"
-        INTEGER excluded "1: Loại khỏi GPA, 0: Tính GPA"
-    }
-
-    STUDENTS ||--o{ SEMESTERS : "sở hữu nhiều học kỳ"
-    SEMESTERS ||--o{ COURSES : "gồm nhiều môn học"
-```
+Mã nguồn chính ở [src/main/java](src/main/java/com/remotegpa), kiểm thử Java ở [src/test/java](src/test/java/com/remotegpa), giao diện và dịch vụ web ở [web](web). Xem [giấy phép phông chữ và biểu tượng](web/licenses.txt).
