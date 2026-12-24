@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Remote GPA</title>
+    <link rel="icon" href="data:," />
+    <link rel="preload" as="font" href="/inter-latin-wght-normal.woff2" type="font/woff2" crossorigin />
+    <link rel="preload" as="font" href="/regular.woff2" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+    <script src="/catalog.js" defer></script>
+  </head>
+  <body class="logged-out">
+    <canvas id="waves" aria-hidden="true"></canvas>
+    <header>
+      <div class="brand">
+        <span class="brandmark"><i class="i i-graduation-cap fill" aria-hidden="true"></i></span>Remote GPA
+      </div>
+      <nav hidden aria-label="Chức năng">
+        <button data-tab="calc" aria-pressed="true">
+          <i class="i i-calculator" aria-hidden="true"></i>Tính GPA
+        </button>
+        <button data-tab="history" aria-pressed="false">
+          <i class="i i-chart-bar" aria-hidden="true"></i>Bảng điểm
+        </button>
+        <button data-tab="plan" aria-pressed="false">
+          <i class="i i-target" aria-hidden="true"></i>Mục tiêu
+        </button>
+      </nav>
+      <div id="identity" hidden>
+        <span id="guestTag" hidden>Khách</span>
+        <button id="account" aria-expanded="false" aria-controls="profile" aria-label="Tài khoản">
+          <span id="avatar"></span><span id="who"></span><i class="i i-caret-down" aria-hidden="true"></i>
+        </button>
+        <div id="profile" hidden>
+          <strong id="name"></strong><span id="sid"></span
+          ><button id="logout"><i class="i i-sign-out" aria-hidden="true"></i>Đăng xuất</button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div id="msg" role="status" aria-live="polite">Đang kết nối…</div>
+      <section id="auth" hidden>
+        <h1 id="authTitle">Đăng nhập</h1>
+        <form id="access">
+          <label
+            >Mã sinh viên<span class="field"
+              ><i class="i i-identification-card" aria-hidden="true"></i
+              ><input
+                required
+                name="studentId"
+                autocomplete="username"
+                maxlength="60"
+                placeholder="Nhập mã sinh viên" /></span
+          ></label>
+          <label id="fullLabel" hidden
+            >Họ và tên<span class="field"
+              ><i class="i i-user" aria-hidden="true"></i
+              ><input
+                name="fullName"
+                autocomplete="name"
+                maxlength="120"
+                placeholder="Nhập họ và tên" /></span
+          ></label>
+          <div>
+            <label for="pass">Mật khẩu</label
+            ><span class="field"
+              ><i class="i i-lock-key" aria-hidden="true"></i
+              ><input
+                id="pass"
+                required
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                maxlength="200"
+                placeholder="Nhập mật khẩu" /><button
+                class="icon"
+                id="reveal"
+                type="button"
+                aria-label="Hiện mật khẩu"
+              >
+                <i class="i i-eye" aria-hidden="true"></i></button
+            ></span>
+          </div>
+          <label class="remember" id="rememberLabel"
+            ><input type="checkbox" id="remember" checked /> Duy trì đăng nhập 7 ngày</label
+          >
+          <div id="authError" role="alert" hidden></div>
+          <button id="submitAuth" class="primary">
+            <span>Đăng nhập</span><i class="i i-arrow-right" aria-hidden="true"></i>
+          </button>
+        </form>
+        <div id="quick">
+          <button class="secondary" id="guest" aria-describedby="quickNote">
+            <i class="i i-user" aria-hidden="true"></i>Dùng ngay với tư cách khách
+          </button>
+          <small id="quickNote">Dữ liệu khách sẽ mất khi thoát hoặc tải lại.</small>
+        </div>
+        <div class="switch">
+          <span id="prompt">Chưa có tài khoản?</span> <button class="link" id="toggle">Đăng ký</button>
+        </div>
+      </section>
+      <section id="blocked" hidden>
+        <i class="i i-lock-key" aria-hidden="true"></i>
+        <h1>Remote GPA</h1>
+        <p id="why"></p>
+        <button id="retry" class="primary">Thử lại</button>
+      </section>
+      <section id="workspace" hidden>
+        <div id="calc" class="pane">
+          <div class="heading">
+            <div>
+              <h1>Điểm học kỳ</h1>
+              <div class="sub" id="stats"></div>
+            </div>
+            <button class="subtle" id="scale"><i class="i i-info" aria-hidden="true"></i>Thang điểm</button>
+          </div>
+          <section class="route" aria-label="Lộ trình gợi ý">
+            <div class="route-head">
+              <b><i aria-hidden="true" class="i i-graduation-cap"></i>Lộ trình gợi ý</b>
+              <a id="programSource" hidden target="_blank" rel="noopener noreferrer">Chương trình gốc ↗</a>
+            </div>
+            <div class="filters" id="routeFields">
+              <label
+                >Khóa<select id="cohort">
+                  <option>2025</option>
+                  <option>2026</option>
+                </select></label
+              >
+              <label
+                >Ngành &amp; chương trình<select id="program" disabled>
+                  <option value="">Chọn ngành</option>
+                </select></label
+              >
+              <label
+                >Học kỳ<select id="termNo" disabled>
+                  <option value="">Chọn kỳ</option>
+                </select></label
+              >
+            </div>
+            <div id="routeHint" role="status">Chọn ngành và học kỳ để điền sẵn môn học, tín chỉ.</div>
+          </section>
+          <div class="catalog-bar">
+            <button type="button" id="browse" class="secondary">
+              <i class="i i-books" aria-hidden="true"></i>Thêm từ danh mục
+            </button>
+            <button type="button" id="clearRoute" class="subtle" hidden>Nhập tay</button>
+            <span class="catalog-hint" id="catalogHint">Tìm theo tên hoặc dán mã môn</span>
+            <span role="status" id="sync"></span>
+          </div>
+          <form id="courses" autocomplete="off">
+            <div class="sheet">
+              <div class="cols" aria-hidden="true">
+                <span>STT</span><span>Môn học</span><span>Tín chỉ</span><span>Điểm hệ 10</span
+                ><span>Tính GPA</span><span></span>
+              </div>
+              <div id="rows"></div>
+              <button type="button" id="add"><i class="i i-plus" aria-hidden="true"></i>Thêm môn</button>
+            </div>
+            <div class="actions">
+              <button type="button" class="secondary" id="save">
+                <i class="i i-bookmark-simple" aria-hidden="true"></i>Lưu học kỳ
+              </button>
+              <button type="submit" class="primary" id="calculate">
+                <i class="i i-calculator" aria-hidden="true"></i>Tính GPA
+              </button>
+            </div>
+          </form>
+        </div>
+        <div id="history" class="pane" hidden>
+          <div class="heading">
+            <h1>Bảng điểm</h1>
+            <div class="buttons">
+              <button class="icon" id="reload" aria-label="Tải lại bảng điểm" title="Tải lại">
+                <i class="i i-arrows-clockwise" aria-hidden="true"></i></button
+              ><button class="secondary" id="csv" hidden>
+                <i class="i i-download-simple" aria-hidden="true"></i>Tải CSV
+              </button>
+            </div>
+          </div>
+          <div id="cpa"></div>
+          <div id="terms"></div>
+        </div>
+        <div id="plan" class="pane" hidden>
+          <div class="heading"><h1>Mục tiêu CPA</h1></div>
+          <div class="planner">
+            <form id="simulate" autocomplete="off">
+              <h2>Hiện tại</h2>
+              <label
+                >CPA hệ 4<input
+                  type="number"
+                  name="currentCpa"
+                  min="0"
+                  max="4"
+                  step=".01"
+                  required
+                  inputmode="decimal"
+              /></label>
+              <label
+                >Tín chỉ tính GPA<input
+                  type="number"
+                  name="earnedCredits"
+                  min="0"
+                  max="100000"
+                  required
+                  inputmode="numeric"
+              /></label>
+              <h2>Mục tiêu</h2>
+              <label
+                >CPA mong muốn<input
+                  type="number"
+                  name="targetCpa"
+                  min="0"
+                  max="4"
+                  step=".01"
+                  required
+                  value="3.20"
+                  inputmode="decimal"
+              /></label>
+              <label
+                >Tín chỉ còn lại<input
+                  type="number"
+                  name="remainingCredits"
+                  min="1"
+                  max="100000"
+                  required
+                  value="30"
+                  inputmode="numeric"
+              /></label>
+              <button class="primary"><i class="i i-trend-up" aria-hidden="true"></i>Chạy mô phỏng</button>
+            </form>
+            <div id="prediction" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="modal" aria-labelledby="dialogTitle">
+      <div class="dialog-body">
+        <div class="dialog-top">
+          <h2 id="dialogTitle"></h2>
+          <button class="icon" id="dismiss" aria-label="Đóng" autofocus>
+            <i class="i i-x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div id="gpa" hidden></div>
+        <div id="guide" hidden>
+          <div class="key"><span>Hệ 10</span><span>Hệ 4</span><span>Điểm chữ</span></div>
+          <div><span>8,5 – 10</span><span>4,0</span><b>A</b></div>
+          <div><span>7,8 – 8,4</span><span>3,5</span><b>B+</b></div>
+          <div><span>7,0 – 7,7</span><span>3,0</span><b>B</b></div>
+          <div><span>6,3 – 6,9</span><span>2,5</span><b>C+</b></div>
+          <div><span>5,5 – 6,2</span><span>2,0</span><b>C</b></div>
+          <div><span>4,8 – 5,4</span><span>1,5</span><b>D+</b></div>
+          <div><span>4,0 – 4,7</span><span>1,0</span><b>D</b></div>
+          <div><span>3,0 – 3,9</span><span>0,5</span><b>F+</b></div>
+          <div><span>0 – 2,9</span><span>0,0</span><b>F</b></div>
+          <p>
+            Nhập điểm tổng kết môn trên 10. Điểm được làm tròn đến một chữ số thập phân trước khi quy đổi.
+          </p>
+          <p>
+            GPA tính cả F và F+. CPA chỉ tính môn đạt, lấy lần cao nhất khi trùng mã. Môn nhập tay được đối
+            chiếu theo tên. GPA và CPA hiển thị một chữ số thập phân. Xếp loại dùng điểm gốc.
+          </p>
+          <p>
+            <a
+              href="https://www.hutech.edu.vn/download/daotao/65017#page=12"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Quy chế HUTECH</a
+            >
+            ·
+            <a
+              href="https://www.hutech.edu.vn/download/daotao/70977"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Sửa đổi 2025</a
+            >
+          </p>
+        </div>
+        <form id="saveForm" hidden>
+          <p id="tempNotice" hidden>Học kỳ này chỉ có trong tab hiện tại.</p>
+          <label
+            >Tên học kỳ<input
+              id="semester"
+              required
+              maxlength="100"
+              placeholder="Ví dụ: HK1 2025–2026"
+              autocomplete="off"
+          /></label>
+          <div id="saveError" role="alert" hidden></div>
+          <button class="primary"><i class="i i-bookmark-simple" aria-hidden="true"></i>Lưu học kỳ</button>
+        </form>
+        <div class="dialog-actions">
+          <button id="ok" class="secondary">Đóng</button
+          ><button id="saveResult" class="primary">
+            <i class="i i-bookmark-simple" aria-hidden="true"></i>Lưu học kỳ
+          </button>
+        </div>
+      </div>
+    </dialog>
+    <div id="matches" role="listbox" aria-label="Gợi ý học phần" hidden></div>
+    <dialog id="picker" aria-labelledby="pickTitle">
+      <div class="pick-wrap">
+        <div class="dialog-top">
+          <h2 id="pickTitle">Học phần HUTECH</h2>
+          <button id="pickClose" class="icon" aria-label="Đóng">
+            <i class="i i-x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="filters">
+          <label
+            >Khóa<select id="year">
+              <option value="2025">2025</option>
+              <option value="2026">2026</option>
+            </select></label
+          >
+          <label
+            >Chương trình<select id="track">
+              <option value="">Tất cả</option>
+              <option>Chính quy</option>
+              <option>Việt – Nhật</option>
+              <option>Việt – Hàn</option>
+              <option>Quốc tế</option>
+            </select></label
+          >
+          <label
+            >Ngành<select id="major">
+              <option value="">Tất cả ngành</option>
+            </select></label
+          >
+        </div>
+        <div class="field searchBox">
+          <i class="i i-magnifying-glass" aria-hidden="true"></i
+          ><input
+            aria-label="Tìm học phần"
+            id="search"
+            placeholder="Mã, tên hoặc dán nhiều mã môn"
+            type="search"
+            autocomplete="off"
+          />
+        </div>
+        <div class="meta">
+          <span id="found" role="status"></span
+          ><a id="source" rel="noopener noreferrer" target="_blank">Xem nguồn</a>
+        </div>
+        <div id="pickList"></div>
+        <div class="pickFooter">
+          <button id="unselect" class="subtle">Bỏ chọn</button
+          ><button id="apply" class="primary">Thêm môn</button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -6,6 +6,10 @@ import com.remotegpa.common.SemesterRecordDTO;
 import com.remotegpa.common.SimulationResultDTO;
 import com.remotegpa.common.TranscriptDTO;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,35 +20,32 @@ import java.util.Locale;
  */
 public class GpaService {
 
+    // HUTECH QĐ 1761, articles 13, 15, 18 and 19, amended by QĐ 64 (08/01/2025).
+    // Source: https://www.hutech.edu.vn/download/daotao/65017#page=12
+    private record Grade(double from, double score, String letter) {}
+    private static final List<Grade> SCALE = List.of(
+        new Grade(8.5, 4, "A"), new Grade(7.8, 3.5, "B+"), new Grade(7, 3, "B"),
+        new Grade(6.3, 2.5, "C+"), new Grade(5.5, 2, "C"), new Grade(4.8, 1.5, "D+"),
+        new Grade(4, 1, "D"), new Grade(3, 0.5, "F+"), new Grade(0, 0, "F")
+    );
+
+    private double courseScore(double input) {
+        if (!Double.isFinite(input) || input < 0 || input > 10)
+            throw new IllegalArgumentException("Điểm phải nằm trong khoảng 0–10.");
+        return BigDecimal.valueOf(input).setScale(1, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    private Grade grade(double score) {
+        for (Grade g : SCALE) if (score >= g.from()) return g;
+        throw new IllegalArgumentException("Điểm không hợp lệ.");
+    }
+
     public double convertScore10To4(double score10) {
-        if (score10 < 0.0 || score10 > 10.0 || Double.isNaN(score10)) {
-            throw new IllegalArgumentException("Diem he 10 phai nam trong khoang [0.0, 10.0]: " + score10);
-        }
-        if (score10 >= 8.5) {
-            return 4.0;
-        } else if (score10 >= 7.0) {
-            return 3.0;
-        } else if (score10 >= 5.5) {
-            return 2.0;
-        } else if (score10 >= 4.0) {
-            return 1.0;
-        } else {
-            return 0.0;
-        }
+        return grade(courseScore(score10)).score();
     }
 
     public String convertScore10ToLetter(double score10) {
-        if (score10 >= 8.5) {
-            return "A";
-        } else if (score10 >= 7.0) {
-            return "B";
-        } else if (score10 >= 5.5) {
-            return "C";
-        } else if (score10 >= 4.0) {
-            return "D";
-        } else {
-            return "F";
-        }
+        return grade(courseScore(score10)).letter();
     }
 
     public String classifyGpa4(double gpa4) {
@@ -57,7 +58,7 @@ public class GpaService {
         } else if (gpa4 >= 2.00) {
             return "Trung bình";
         } else {
-            return "Yếu";
+            return gpa4 >= 1.0 ? "Yếu" : "Kém";
         }
     }
 
@@ -65,7 +66,7 @@ public class GpaService {
      * Calculates semester GPA on both 10-point and 4-point scales.
      * Rules:
      * - Courses with excluded=true are omitted from GPA/CPA calculation.
-     * - Courses with F (< 4.0) are included in countedCredits (GPA denominator)
+     * - Courses with F or F+ (< 4.0) are included in countedCredits (GPA denominator)
      *   but NOT added to earnedCredits (accumulated credits).
      */
     public GpaResultDTO calculateGpa(List<CourseDTO> inputCourses) {
@@ -88,15 +89,23 @@ public class GpaService {
             if (name.isEmpty()) {
                 throw new IllegalArgumentException("Ten mon hoc khong duoc de trong.");
             }
-            if (raw.getCredits() <= 0 || raw.getCredits() > 20) {
+            if (raw.getCredits() < (raw.isExcluded() ? 0 : 1) || raw.getCredits() > 20) {
                 throw new IllegalArgumentException("So tin chi khong hop le cho mon '" + name + "': " + raw.getCredits());
             }
 
-            double score10 = round2(raw.getScore10());
-            double score4 = convertScore10To4(score10);
-            String letter = convertScore10ToLetter(score10);
+            double score10 = courseScore(raw.getScore10());
+            Grade grade = grade(score10);
+            double score4 = grade.score();
+            String letter = grade.letter();
 
             CourseDTO computed = new CourseDTO(name, raw.getCredits(), score10, raw.isExcluded(), score4, letter);
+            String code = raw.getCourseCode();
+            if (code != null && !code.isBlank()) {
+                code = code.trim().toUpperCase(Locale.ROOT);
+                if (!code.matches("[A-Z]{2,8}[0-9]{2,5}[A-Z]?"))
+                    throw new IllegalArgumentException("Mã học phần không hợp lệ.");
+                computed.setCourseCode(code);
+            }
             computedCourses.add(computed);
 
             totalCredits += raw.getCredits();
@@ -110,7 +119,7 @@ public class GpaService {
             }
         }
 
-        double gpa10 = countedCredits > 0 ? round2(sumScore10 / countedCredits) : 0.0;
+        double gpa10 = countedCredits > 0 ? average10(sumScore10, countedCredits) : 0.0;
         double gpa4 = countedCredits > 0 ? round2(sumScore4 / countedCredits) : 0.0;
         String classification = classifyGpa4(gpa4);
 
@@ -118,7 +127,7 @@ public class GpaService {
     }
 
     /**
-     * Aggregates all non-excluded courses across all semesters to compute exact cumulative CPA.
+     * CPA counts passed courses only, taking the best attempt per course code.
      */
     public TranscriptDTO buildTranscript(String studentId, String fullName, List<SemesterRecordDTO> semesters) {
         double totalWeighted10 = 0.0;
@@ -126,22 +135,26 @@ public class GpaService {
         int totalCountedCredits = 0;
         int totalEarnedCredits = 0;
 
+        Map<String, CourseDTO> best = new LinkedHashMap<>();
         if (semesters != null) {
             for (SemesterRecordDTO sem : semesters) {
                 for (CourseDTO c : sem.getCourses()) {
-                    if (!c.isExcluded()) {
-                        totalWeighted10 += c.getScore10() * c.getCredits();
-                        totalWeighted4 += c.getScore4() * c.getCredits();
-                        totalCountedCredits += c.getCredits();
-                        if (c.getScore10() >= 4.0) {
-                            totalEarnedCredits += c.getCredits();
-                        }
-                    }
+                    if (c.isExcluded() || c.getScore10() < 4) continue;
+                    String key = c.getCourseCode() == null
+                            ? "name:" + c.getCourseName().trim().toLowerCase(Locale.ROOT)
+                            : "code:" + c.getCourseCode();
+                    best.merge(key, c, (a,b) -> a.getScore10() >= b.getScore10() ? a : b);
                 }
             }
         }
+        for (CourseDTO c : best.values()) {
+            totalWeighted10 += c.getScore10() * c.getCredits();
+            totalWeighted4 += c.getScore4() * c.getCredits();
+            totalCountedCredits += c.getCredits();
+            totalEarnedCredits += c.getCredits();
+        }
 
-        double cpa10 = totalCountedCredits > 0 ? round2(totalWeighted10 / totalCountedCredits) : 0.0;
+        double cpa10 = totalCountedCredits > 0 ? average10(totalWeighted10, totalCountedCredits) : 0.0;
         double cpa4 = totalCountedCredits > 0 ? round2(totalWeighted4 / totalCountedCredits) : 0.0;
         String classification = classifyGpa4(cpa4);
 
@@ -193,11 +206,11 @@ public class GpaService {
         } else if (requiredGpa4 >= 3.60) {
             suggestedGrade = "Cần hầu hết điểm A (8.5 - 10.0)";
         } else if (requiredGpa4 >= 3.00) {
-            suggestedGrade = "Cần trung bình từ B đến A (7.0 - 8.5+)";
+            suggestedGrade = "Cần trung bình từ B đến A";
         } else if (requiredGpa4 >= 2.00) {
-            suggestedGrade = "Cần trung bình từ C đến B (5.5 - 7.5)";
+            suggestedGrade = "Cần trung bình từ C đến B";
         } else {
-            suggestedGrade = "Cần trung bình từ D đến C (4.0 - 6.0)";
+            suggestedGrade = "Cần trung bình từ D đến C";
         }
 
         return new SimulationResultDTO(
@@ -220,10 +233,11 @@ public class GpaService {
             .append(transcript.getTotalEarnedCredits()).append(',')
             .append(csvEscape(transcript.getClassification())).append("\n\n");
 
-        sb.append("HocKy,TenMonHoc,SoTinChi,DiemHe10,DiemHe4,DiemChu,KhongTinhGPA,GPA_HK_He10,GPA_HK_He4,XepLoaiHK\n");
+        sb.append("HocKy,MaHocPhan,TenMonHoc,SoTinChi,DiemHe10,DiemHe4,DiemChu,KhongTinhGPA,GPA_HK_He10,GPA_HK_He4,XepLoaiHK\n");
         for (SemesterRecordDTO sem : transcript.getSemesters()) {
             for (CourseDTO c : sem.getCourses()) {
                 sb.append(csvEscape(sem.getSemesterName())).append(',')
+                    .append(csvEscape(c.getCourseCode())).append(',')
                     .append(csvEscape(c.getCourseName())).append(',')
                     .append(c.getCredits()).append(',')
                     .append(String.format(Locale.US, "%.2f", c.getScore10())).append(',')
@@ -248,7 +262,12 @@ public class GpaService {
         return value;
     }
 
+    private double average10(double sum, int credits) {
+        return BigDecimal.valueOf(Math.round(sum * 10), 1)
+                .divide(BigDecimal.valueOf(credits), 2, RoundingMode.HALF_UP).doubleValue();
+    }
+
     private double round2(double value) {
-        return Math.round(value * 100.0) / 100.0;
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
     }
 }

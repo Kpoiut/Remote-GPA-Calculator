@@ -6,8 +6,6 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +21,6 @@ public class GpaServer {
     private final int threadPoolSize;
     private final DatabaseManager dbManager;
     private final GpaService gpaService;
-    private final Map<String, String> activeSessions = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     private ServerSocket serverSocket;
@@ -70,7 +67,7 @@ public class GpaServer {
         while (running.get()) {
             try {
                 Socket clientSocket = serverSocket.accept();
-                executorService.submit(new ClientHandler(clientSocket, dbManager, gpaService, activeSessions));
+                executorService.submit(new ClientHandler(clientSocket, dbManager, gpaService));
             } catch (SocketException e) {
                 if (!running.get()) {
                     ServerLogger.info("ServerSocket closed cleanly during shutdown.");
@@ -108,7 +105,6 @@ public class GpaServer {
                 Thread.currentThread().interrupt();
             }
         }
-        activeSessions.clear();
         ServerLogger.info("Remote GPA TCP Server stopped.");
     }
 

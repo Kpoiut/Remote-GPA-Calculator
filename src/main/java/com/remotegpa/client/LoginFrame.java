@@ -36,8 +36,8 @@ public class LoginFrame extends JFrame {
     private static final Color BG_LIGHT = new Color(245, 247, 251);
     private static final Color TEXT_MUTED = new Color(100, 110, 130);
 
-    private final JTextField hostField = new JTextField(ProtocolConstants.DEFAULT_HOST, 14);
-    private final JTextField portField = new JTextField(String.valueOf(ProtocolConstants.DEFAULT_PORT), 6);
+    private final JTextField hostField = new JTextField(System.getProperty("gpa.host", ProtocolConstants.DEFAULT_HOST), 14);
+    private final JTextField portField = new JTextField(System.getProperty("gpa.port", String.valueOf(ProtocolConstants.DEFAULT_PORT)), 6);
 
     // Login inputs (pre-filled with seeded demo account for convenience)
     private final JTextField loginIdField = new JTextField("2180600001", 20);

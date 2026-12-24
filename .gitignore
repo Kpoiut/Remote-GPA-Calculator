@@ -16,3 +16,23 @@ server.log
 .classpath
 .project
 .DS_Store
+
+# Local deployment settings, cookies, signing material and generated assets
+*.class
+*.jar
+*.log
+*.zip
+*.p12
+*.pfx
+*.jks
+*.pem
+*.key
+*.cer
+*.args
+.env
+.env.*
+node_modules/
+web/invite.txt
+web/origin.txt
+*.sqlite*
+*.db-journal

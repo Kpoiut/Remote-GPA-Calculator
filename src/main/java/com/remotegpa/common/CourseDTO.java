@@ -7,6 +7,7 @@ package com.remotegpa.common;
 public class CourseDTO {
 
     private String courseName;
+    private String courseCode;
     private int credits;
     private double score10;
     private boolean excluded;
@@ -32,6 +33,10 @@ public class CourseDTO {
         this.score4 = score4;
         this.letterGrade = letterGrade;
     }
+
+    public String getCourseCode() { return courseCode; }
+
+    public void setCourseCode(String courseCode) { this.courseCode = courseCode; }
 
     public String getCourseName() {
         return courseName;

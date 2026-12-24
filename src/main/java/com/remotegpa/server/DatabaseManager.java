@@ -16,6 +16,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 
 /**
@@ -88,12 +91,116 @@ public class DatabaseManager {
                     );
                 """);
 
+                // Existing grade records keep their original input. Recompute derived values on read.
+                boolean hasCode = false;
+                try (ResultSet fields = st.executeQuery("PRAGMA table_info(courses)")) {
+                    while (fields.next()) if ("course_code".equals(fields.getString("name"))) hasCode = true;
+                }
+                if (!hasCode) st.executeUpdate("ALTER TABLE courses ADD COLUMN course_code TEXT");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+                        expires_ms INTEGER NOT NULL
+                    )
+                    """);
+                st.executeUpdate("CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_ms)");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS course_drafts (
+                        student_id TEXT PRIMARY KEY REFERENCES students(student_id) ON DELETE CASCADE,
+                        rows_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """);
                 ServerLogger.info("SQLite database initialized at " + jdbcUrl);
             } catch (SQLException e) {
                 throw new RuntimeException("Khong the khoi tao CSDL SQLite: " + e.getMessage(), e);
             }
 
             seedSampleDataIfAbsent();
+        }
+    }
+
+    private static String sessionHash(String token) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public String issueSession(String studentId, boolean remember) throws SQLException {
+        String token = UUID.randomUUID().toString();
+        long now = System.currentTimeMillis();
+        synchronized (writeLock) {
+            try (Connection conn = openConnection();
+                 PreparedStatement prune = conn.prepareStatement("DELETE FROM sessions WHERE expires_ms <= ?");
+                 PreparedStatement add = conn.prepareStatement("INSERT INTO sessions VALUES (?, ?, ?)")) {
+                prune.setLong(1, now);
+                prune.executeUpdate();
+                add.setString(1, sessionHash(token));
+                add.setString(2, studentId);
+                add.setLong(3, now + (remember ? TimeUnit.DAYS.toMillis(7) : TimeUnit.HOURS.toMillis(24)));
+                add.executeUpdate();
+            }
+        }
+        return token;
+    }
+
+    public String sessionStudent(String token) throws SQLException {
+        if (token == null || token.length() != 36) return null;
+        try (Connection conn = openConnection();
+             PreparedStatement query = conn.prepareStatement(
+                     "SELECT student_id FROM sessions WHERE token_hash = ? AND expires_ms > ?")) {
+            query.setString(1, sessionHash(token));
+            query.setLong(2, System.currentTimeMillis());
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next() ? rows.getString(1) : null;
+            }
+        }
+    }
+
+    public void logout(String token) throws SQLException {
+        if (token == null) return;
+        try (Connection conn = openConnection();
+             PreparedStatement erase = conn.prepareStatement("DELETE FROM sessions WHERE token_hash = ?")) {
+            erase.setString(1, sessionHash(token));
+            erase.executeUpdate();
+        }
+    }
+
+    public String loadDraft(String studentId) throws SQLException {
+        try (Connection conn = openConnection();
+             PreparedStatement query = conn.prepareStatement("SELECT rows_json FROM course_drafts WHERE student_id=?")) {
+            query.setString(1, studentId);
+            try (ResultSet r = query.executeQuery()) { return r.next() ? r.getString(1) : "[]"; }
+        }
+    }
+
+    public void saveDraft(String studentId, String rows) throws SQLException {
+        synchronized (writeLock) {
+            try (Connection conn = openConnection()) {
+                if (rows.equals("[]")) {
+                    clearDraft(conn, studentId);
+                    return;
+                }
+                try (PreparedStatement save = conn.prepareStatement("""
+                    INSERT INTO course_drafts (student_id,rows_json) VALUES (?,?)
+                    ON CONFLICT(student_id) DO UPDATE SET rows_json=excluded.rows_json,updated_at=CURRENT_TIMESTAMP
+                    """)) {
+                    save.setString(1, studentId);
+                    save.setString(2, rows);
+                    save.executeUpdate();
+                }
+            }
+        }
+    }
+
+    private void clearDraft(Connection conn, String studentId) throws SQLException {
+        try (PreparedStatement erase = conn.prepareStatement("DELETE FROM course_drafts WHERE student_id=?")) {
+            erase.setString(1, studentId);
+            erase.executeUpdate();
         }
     }
 
@@ -120,7 +227,7 @@ public class DatabaseManager {
             );
             saveSemesterRecord("2180600001", "HK2 2024-2025", gpaService.calculateGpa(hk2));
 
-            ServerLogger.info("Seeded sample student 2180600001 (pass: 123456) with 2 sample semesters.");
+            ServerLogger.info("Seeded demo student with two semesters.");
         } catch (SQLException e) {
             ServerLogger.error("Failed to seed sample data", e);
         }
@@ -196,8 +303,8 @@ public class DatabaseManager {
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """;
             String insertCourseSql = """
-                INSERT INTO courses (semester_id, course_name, credits, score10, score4, letter_grade, excluded)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO courses (semester_id, course_name, credits, score10, score4, letter_grade, excluded, course_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
             try (Connection conn = openConnection()) {
@@ -230,11 +337,13 @@ public class DatabaseManager {
                             psCourse.setDouble(5, c.getScore4());
                             psCourse.setString(6, c.getLetterGrade());
                             psCourse.setInt(7, c.isExcluded() ? 1 : 0);
+                            psCourse.setString(8, c.getCourseCode());
                             psCourse.addBatch();
                         }
                         psCourse.executeBatch();
                     }
 
+                    clearDraft(conn, studentId);
                     conn.commit();
 
                     String createdAt = "";
@@ -271,7 +380,7 @@ public class DatabaseManager {
             ORDER BY id ASC
         """;
         String courseSql = """
-            SELECT course_name, credits, score10, score4, letter_grade, excluded
+            SELECT course_name, credits, score10, excluded, course_code
             FROM courses
             WHERE semester_id = ?
             ORDER BY id ASC
@@ -290,27 +399,21 @@ public class DatabaseManager {
                     psCourse.setInt(1, semId);
                     try (ResultSet rsC = psCourse.executeQuery()) {
                         while (rsC.next()) {
-                            courses.add(new CourseDTO(
-                                rsC.getString("course_name"),
-                                rsC.getInt("credits"),
-                                rsC.getDouble("score10"),
-                                rsC.getInt("excluded") == 1,
-                                rsC.getDouble("score4"),
-                                rsC.getString("letter_grade")
-                            ));
+                            CourseDTO course = new CourseDTO(rsC.getString("course_name"), rsC.getInt("credits"),
+                                    rsC.getDouble("score10"), rsC.getInt("excluded") == 1);
+                            course.setCourseCode(rsC.getString("course_code"));
+                            courses.add(course);
                         }
                     }
 
+                    GpaResultDTO current = gpaService.calculateGpa(courses);
                     semesters.add(new SemesterRecordDTO(
                         semId,
                         rsSem.getString("semester_name"),
                         rsSem.getString("created_at"),
-                        rsSem.getDouble("gpa10"),
-                        rsSem.getDouble("gpa4"),
-                        rsSem.getInt("counted_credits"),
-                        rsSem.getInt("earned_credits"),
-                        rsSem.getString("classification"),
-                        courses
+                        current.getGpa10(), current.getGpa4(),
+                        current.getCountedCredits(), current.getEarnedCredits(),
+                        current.getClassification(), current.getCourses()
                     ));
                 }
             }

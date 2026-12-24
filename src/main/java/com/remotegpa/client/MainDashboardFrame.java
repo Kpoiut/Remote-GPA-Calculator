@@ -115,7 +115,7 @@ public class MainDashboardFrame extends JFrame {
             public Class<?> getColumnClass(int columnIndex) {
                 return switch (columnIndex) {
                     case 1 -> Integer.class;
-                    case 2 -> Double.class;
+                    case 2 -> String.class;
                     case 3 -> Boolean.class;
                     default -> String.class;
                 };
@@ -128,6 +128,8 @@ public class MainDashboardFrame extends JFrame {
         };
         courseInputTable = new JTable(courseInputModel);
         courseInputTable.setRowHeight(26);
+        // Accept comma and dot input even when the OS locale uses a different separator.
+        courseInputTable.getColumnModel().getColumn(2).setCellEditor(new javax.swing.DefaultCellEditor(new JTextField()));
         seedDefaultInputRows();
 
         semesterTableModel = new DefaultTableModel(
@@ -414,14 +416,17 @@ public class MainDashboardFrame extends JFrame {
     }
 
     private List<CourseDTO> collectCoursesFromTable() {
-        if (courseInputTable.isEditing()) {
-            courseInputTable.getCellEditor().stopCellEditing();
+        if (courseInputTable.isEditing() && !courseInputTable.getCellEditor().stopCellEditing()) {
+            throw new IllegalArgumentException("Invalid value");
         }
         List<CourseDTO> list = new ArrayList<>();
         for (int i = 0; i < courseInputModel.getRowCount(); i++) {
             String name = String.valueOf(courseInputModel.getValueAt(i, 0)).trim();
             int credits = Integer.parseInt(String.valueOf(courseInputModel.getValueAt(i, 1)).trim());
-            double score10 = Double.parseDouble(String.valueOf(courseInputModel.getValueAt(i, 2)).trim());
+            String scoreText = String.valueOf(courseInputModel.getValueAt(i, 2)).trim().replace(',', '.');
+            if (!scoreText.matches("(?:[0-9]|10)(?:[.][0-9]{1,2})?")) throw new IllegalArgumentException();
+            double score10 = Double.parseDouble(scoreText);
+            if (score10 > 10) throw new IllegalArgumentException();
             boolean excluded = Boolean.TRUE.equals(courseInputModel.getValueAt(i, 3));
             list.add(new CourseDTO(name, credits, score10, excluded));
         }
@@ -603,10 +608,10 @@ public class MainDashboardFrame extends JFrame {
         int remainingCredits;
         double targetCpa;
         try {
-            currentCpa = Double.parseDouble(simCurrentCpaField.getText().trim());
+            currentCpa = Double.parseDouble(simCurrentCpaField.getText().trim().replace(',', '.'));
             earnedCredits = Integer.parseInt(simEarnedCreditsField.getText().trim());
             remainingCredits = Integer.parseInt(simRemainingCreditsField.getText().trim());
-            targetCpa = Double.parseDouble(simTargetCpaField.getText().trim());
+            targetCpa = Double.parseDouble(simTargetCpaField.getText().trim().replace(',', '.'));
         } catch (NumberFormatException ex) {
             JOptionPane.showMessageDialog(this, "Vui lòng nhập các giá trị số hợp lệ.", "Lỗi nhập liệu", JOptionPane.WARNING_MESSAGE);
             return;

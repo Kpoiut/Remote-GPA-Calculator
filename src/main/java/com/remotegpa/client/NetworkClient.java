@@ -12,6 +12,9 @@ import com.remotegpa.common.SemesterRecordDTO;
 import com.remotegpa.common.SimulationResultDTO;
 import com.remotegpa.common.TranscriptDTO;
 
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.Closeable;
@@ -25,6 +28,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * TCP Socket client speaking NDJSON over a persistent connection.
@@ -39,6 +43,7 @@ public class NetworkClient implements Closeable {
     private Socket socket;
     private BufferedReader reader;
     private BufferedWriter writer;
+    private long lastActivityNanos;
 
     private String sessionToken;
     private String studentId;
@@ -57,12 +62,26 @@ public class NetworkClient implements Closeable {
         if (isConnected()) {
             return;
         }
-        Socket s = new Socket();
-        s.connect(new InetSocketAddress(host, port), 5_000);
-        s.setSoTimeout(ProtocolConstants.SOCKET_TIMEOUT_MS);
-        this.socket = s;
-        this.reader = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-        this.writer = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8));
+        socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(host, port), 5_000);
+            socket.setSoTimeout(ProtocolConstants.SOCKET_TIMEOUT_MS);
+            if (Boolean.getBoolean("gpa.tls")) {
+                SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                SSLSocket secure = (SSLSocket) factory.createSocket(socket, host, port, true);
+                socket = secure;
+                SSLParameters parameters = secure.getSSLParameters();
+                parameters.setEndpointIdentificationAlgorithm("HTTPS");
+                secure.setSSLParameters(parameters);
+                secure.startHandshake();
+            }
+            reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+            lastActivityNanos = System.nanoTime();
+        } catch (IOException e) {
+            close();
+            throw e;
+        }
     }
 
     public synchronized boolean isConnected() {
@@ -70,9 +89,35 @@ public class NetworkClient implements Closeable {
     }
 
     public synchronized Response sendRequest(Request request) throws IOException {
-        if (!isConnected()) {
-            connect();
+        // Renew before the server's idle deadline, including before a non-repeatable write.
+        if (isConnected() && System.nanoTime() - lastActivityNanos >=
+                TimeUnit.MILLISECONDS.toNanos(ProtocolConstants.SOCKET_TIMEOUT_MS - 1_000)) {
+            close();
         }
+        // A lost reply does not mean a save or registration failed. Never replay those.
+        boolean retry = canReplay(request.getAction());
+        while (true) {
+            connect();
+            try {
+                return exchange(request);
+            } catch (IOException e) {
+                close();
+                if (!retry) {
+                    throw e;
+                }
+                retry = false;
+            }
+        }
+    }
+
+    private static boolean canReplay(String action) {
+        return ProtocolConstants.ACTION_CALC_GPA.equals(action)
+            || ProtocolConstants.ACTION_GET_TRANSCRIPT.equals(action)
+            || ProtocolConstants.ACTION_SIMULATE_TARGET.equals(action)
+            || ProtocolConstants.ACTION_EXPORT_CSV.equals(action);
+    }
+
+    private Response exchange(Request request) throws IOException {
         try {
             writer.write(gson.toJson(request));
             writer.newLine();
@@ -80,14 +125,13 @@ public class NetworkClient implements Closeable {
 
             String responseLine = reader.readLine();
             if (responseLine == null) {
-                close();
                 throw new EOFException("Server da dong ket noi dot ngot.");
             }
+            lastActivityNanos = System.nanoTime();
             return gson.fromJson(responseLine, Response.class);
         } catch (SocketTimeoutException e) {
             throw new IOException("Het thoi gian cho phan hoi tu Server (timeout 30s).", e);
         } catch (SocketException e) {
-            close();
             throw new IOException("Mat ket noi mang toi Server: " + e.getMessage(), e);
         } catch (JsonSyntaxException e) {
             throw new IOException("Phan hoi tu Server khong dung dinh dang JSON.", e);

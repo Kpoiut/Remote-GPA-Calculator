@@ -28,8 +28,6 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 /**
  * Handles one TCP Client session using NDJSON over TCP Socket.
@@ -42,15 +40,13 @@ public class ClientHandler implements Runnable {
     private final Socket socket;
     private final DatabaseManager dbManager;
     private final GpaService gpaService;
-    private final Map<String, String> activeSessions;
     private final Gson gson = new Gson();
 
     public ClientHandler(Socket socket, DatabaseManager dbManager,
-                         GpaService gpaService, Map<String, String> activeSessions) {
+                         GpaService gpaService) {
         this.socket = socket;
         this.dbManager = dbManager;
         this.gpaService = gpaService;
-        this.activeSessions = activeSessions;
     }
 
     @Override
@@ -115,6 +111,38 @@ public class ClientHandler implements Runnable {
             return switch (action) {
                 case ProtocolConstants.ACTION_REGISTER -> handleRegister(payload);
                 case ProtocolConstants.ACTION_LOGIN -> handleLogin(payload);
+                case "LOGOUT" -> {
+                    dbManager.logout(request.getToken());
+                    yield Response.ok("OK", new JsonObject());
+                }
+                case "RESUME", "DRAFT" -> {
+                    String studentId = requireAuthenticated(request.getToken());
+                    if (studentId == null) yield Response.error(401, "Phiên đã kết thúc.");
+                    if ("DRAFT".equals(action)) {
+                        var rows = payload.getAsJsonArray("rows");
+                        if (rows == null || rows.size() > 80 || rows.toString().length() > 65536)
+                            yield Response.error(400, "Bản nháp không hợp lệ.");
+                        for (var element : rows) {
+                            if (!element.isJsonArray()) yield Response.error(400, "Bản nháp không hợp lệ.");
+                            var row = element.getAsJsonArray();
+                            if (row.size() < 4 || row.size() > 5 || !row.get(3).isJsonPrimitive()
+                                    || !row.get(3).getAsJsonPrimitive().isBoolean())
+                                yield Response.error(400, "Bản nháp không hợp lệ.");
+                            for(int i=0;i<row.size();i++) {
+                                if(i!=3 && (!row.get(i).isJsonPrimitive() || !row.get(i).getAsJsonPrimitive().isString()
+                                        || row.get(i).getAsString().length() > (i==0?150:30)))
+                                    yield Response.error(400, "Bản nháp không hợp lệ.");
+                            }
+                        }
+                        dbManager.saveDraft(studentId, rows.toString());
+                        yield Response.ok("OK", new JsonObject());
+                    }
+                    JsonObject data = new JsonObject();
+                    data.addProperty("studentId", studentId);
+                    data.addProperty("fullName", dbManager.getStudentFullName(studentId));
+                    data.add("draft", com.google.gson.JsonParser.parseString(dbManager.loadDraft(studentId)));
+                    yield Response.ok("OK", data);
+                }
                 case ProtocolConstants.ACTION_CALC_GPA -> {
                     String studentId = requireAuthenticated(request.getToken());
                     if (studentId == null) {
@@ -163,11 +191,11 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private String requireAuthenticated(String token) {
+    private String requireAuthenticated(String token) throws SQLException {
         if (token == null || token.trim().isEmpty()) {
             return null;
         }
-        return activeSessions.get(token.trim());
+        return dbManager.sessionStudent(token.trim());
     }
 
     private Response handleRegister(JsonObject payload) throws SQLException {
@@ -199,11 +227,11 @@ public class ClientHandler implements Runnable {
             return Response.error(ProtocolConstants.CODE_UNAUTHORIZED, "Sai MSSV hoac mat khau.");
         }
 
-        String token = UUID.randomUUID().toString();
-        activeSessions.put(token, studentId);
+        String token = dbManager.issueSession(studentId, payload.has("remember") && payload.get("remember").getAsBoolean());
 
         JsonObject data = new JsonObject();
         data.addProperty("sessionToken", token);
+        data.add("draft", com.google.gson.JsonParser.parseString(dbManager.loadDraft(studentId)));
         data.addProperty("studentId", studentId);
         data.addProperty("fullName", fullName);
         return Response.ok("Dang nhap thanh cong.", data);

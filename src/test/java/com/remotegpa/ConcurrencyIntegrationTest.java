@@ -121,15 +121,15 @@ public class ConcurrencyIntegrationTest {
                     assertEquals(ProtocolConstants.CODE_OK, loginResp.getCode());
                     assertNotNull(client.getSessionToken(), "Session token must be issued");
 
-                    // 2. CALC_GPA (includes A, B, F grade and an excluded PE course to verify business rules)
-                    // Non-excluded: 3cr*8.5(4.0) + 3cr*7.5(3.0) + 2cr*3.5(0.0 F)
-                    // countedCredits = 3 + 3 + 2 = 8; earnedCredits = 3 + 3 = 6 (F not earned!)
+                    // 2. CALC_GPA (includes A, B, F+ grade and an excluded PE course to verify business rules)
+                    // Non-excluded: 3cr*8.5(4.0) + 3cr*7.5(3.0) + 2cr*3.5(0.5 F+)
+                    // countedCredits = 3 + 3 + 2 = 8; earnedCredits = 3 + 3 = 6 (F+ not earned!)
                     // gpa10 = (25.5 + 22.5 + 7.0) / 8 = 55.0 / 8 = 6.875 -> 6.88
-                    // gpa4  = (12.0 + 9.0 + 0.0) / 8 = 21.0 / 8 = 2.625 -> 2.63 (Khá)
+                    // gpa4  = (12.0 + 9.0 + 1.0) / 8 = 22.0 / 8 = 2.75 (Khá)
                     List<CourseDTO> courses = List.of(
                         new CourseDTO("Lap trinh mang " + clientIdx, 3, 8.5, false),
                         new CourseDTO("Co so du lieu " + clientIdx, 3, 7.5, false),
-                        new CourseDTO("Toan roi rac " + clientIdx, 2, 3.5, false), // F grade
+                        new CourseDTO("Toan roi rac " + clientIdx, 2, 3.5, false), // F+ grade
                         new CourseDTO("Giao duc the chat", 2, 9.0, true)           // Excluded
                     );
 
@@ -139,7 +139,7 @@ public class ConcurrencyIntegrationTest {
                     assertEquals(8, gpaRes.getCountedCredits(), "F must be in denominator, excluded must be omitted");
                     assertEquals(6, gpaRes.getEarnedCredits(), "F must NOT be counted in earnedCredits");
                     assertEquals(6.88, gpaRes.getGpa10(), 0.01);
-                    assertEquals(2.63, gpaRes.getGpa4(), 0.01);
+                    assertEquals(2.75, gpaRes.getGpa4(), 0.01);
                     assertEquals("Khá", gpaRes.getClassification());
 
                     // 3. SAVE_RECORD
@@ -157,7 +157,7 @@ public class ConcurrencyIntegrationTest {
                         assertEquals(3, transcript.getSemesters().size(), "Demo student should have 3 semesters");
                     } else {
                         assertEquals(1, transcript.getSemesters().size());
-                        assertEquals(2.63, transcript.getCpa4(), 0.01);
+                        assertEquals(3.50, transcript.getCpa4(), 0.01);
                     }
 
                     // 5. SIMULATE_TARGET (both achievable and > 4.0 warning case)
